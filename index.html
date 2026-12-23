@@ -385,13 +385,17 @@ function renderTies() {
   const label = id => `${esc(c.names[id][0])}${c.names[id][1] ? ` <span class="by">— ${esc(c.names[id][1])}</span>` : ""}`;
   const li = (id, v, sub = "") => `<li data-id="${id}"><span class="v">${v}</span>${label(id)}${sub ? `<span class="score">${sub}</span>` : ""}</li>`;
   const still = (l, v, sub) => `<li class="still"><span class="v">${v}</span>${l}<span class="score">${sub}</span></li>`;
-  const card = (title, note, lis) => lis ? `<div class="card"><h3>${title}</h3><div class="note">${note}</div><ol>${lis}</ol></div>` : "";
-  const score = t => t.n > 20 || !t.s[0] ? "names out of a hat" : `${fmtN(t.s[0])}–${fmtN(t.s[1])}${t.d ? ", random draw" : ""}`;
+  // top 10, with a button for the rest
+  const card = (title, note, lis) => lis.length ? `<div class="card"><h3>${title}</h3><div class="note">${note}</div>
+    <ol>${lis.slice(0, N).join("")}</ol>${lis.length > N ? `<ol start="${N + 1}" hidden>${lis.slice(N).join("")}</ol>
+    <button class="morebtn" style="margin:10px 0 0" data-all="${lis.length}">Show all ${lis.length}</button>` : ""}</div>` : "";
+  const score = t => !t.s[0] ? "names out of a hat" : `${fmtN(t.s[0])}–${fmtN(t.s[1])}${t.d ? ", random draw" : ""}`;
   const beat = t => `${t.n > 2 ? `${t.n}-way tie` : t.up == null ? "" : `beat ${esc(c.names[t.up][0])}`} · ${day(t.w)}`;
-  const count = f => { const n = new Map(); ones.forEach(t => f(t).forEach(k => n.set(k, (n.get(k) || 0) + 1))); return [...n].sort((a, b) => b[1] - a[1]); };
+  const count = f => { const n = new Map(); latest.forEach(t => f(t).forEach(k => n.set(k, (n.get(k) || 0) + 1))); return [...n].sort((a, b) => b[1] - a[1]); };
   const times = n => `${n}×`;
-  const everOne = new Set(numberOnes(name).map(o => o.id)), losers = t => t.n > 20 ? [] : t.ids.filter(i => i !== t.win);   // a huge draw isn't a loss
-  const lastLoss = id => latest.find(t => losers(t).includes(id));
+  const repeats = rows => rows.filter(([, n]) => n > 1);   // the 1x ones are already in "Latest ties"
+  const everOne = new Set(numberOnes(name).map(o => o.id)), losers = t => !t.s[0] ? [] : t.ids.filter(i => i !== t.win);   // no vote, no loss
+  const lostTo = id => { const t = latest.find(t => losers(t).includes(id)); return `lost to ${esc(c.names[t.win][0])} · ${day(t.w)}`; };
   // factions: how often a faction's clear pick got the #1, and how often two factions want the same winner
   const power = F.map((f, i) => { const v = ones.filter(t => t.p[i] != null); return { f, n: v.length, won: v.filter(t => t.p[i] === t.win).length }; })
     .filter(x => x.n).sort((a, b) => b.won / b.n - a.won / a.n);
@@ -403,19 +407,22 @@ function renderTies() {
   const pct = (a, b) => `${Math.round(100 * a / b)}%`, drawn = ones.filter(t => t.d);
   const wide = [...latest].filter(t => !t.d).sort((a, b) => (b.s[0] - b.s[1]) - (a.s[0] - a.s[1]));
   const cards = [
-    card("Latest ties for #1", "Who won, and the votes against the runner-up", latest.slice(0, N).map(t => li(t.win, score(t).replace(", random draw", " 🎲"), beat(t))).join("")),
-    card("Most ties for #1 won", `${SINGULAR[name]}s that needed the vote and got it`, count(t => [t.win]).slice(0, N).map(([k, n]) => li(k, times(n))).join("")),
-    card("Most ties for #1 lost", "Same plays as the #1, but the vote went the other way", count(losers).slice(0, N).map(([k, n]) => li(k, times(n))).join("")),
-    card("So close", `Tied for #1 and lost, and still never had a #1`, count(losers).filter(([k]) => !everOne.has(k)).slice(0, N)
-      .map(([k, n]) => { const t = lastLoss(k); return li(k, times(n), `lost to ${esc(c.names[t.win][0])} · ${day(t.w)}`); }).join("")),
-    card("Lucky draws 🎲", "Latest #1s decided by the random draw", [...drawn].reverse().slice(0, N).map(t => li(t.win, t.n > 20 ? `1 in ${t.n}` : score(t).replace(", random draw", ""), beat(t))).join("")),
-    card("Biggest landslides", "The most one-sided votes for #1", wide.slice(0, N).map(t => li(t.win, score(t), beat(t))).join("")),
-    card("Biggest ties", "Most with the same plays, fighting for one position", T.big.map(([n, w, pos, id]) => li(id, `${n}-way`, `won #${pos} · ${day(w)}`)).join("")),
-    card("Most powerful factions", "How often a faction's pick got the #1", power.map(x => still(x.f, pct(x.won, x.n), `${x.won} of the ${x.n} times it had a clear pick`)).join("")),
-    card("Allies and enemies", "How often two factions pick the same #1", pairs.map(x => still(x.l, pct(x.same, x.n), `agreed ${x.same} of ${x.n} times`)).join("")),
+    card("Latest ties for #1", "Who won, and the votes against the runner-up", latest.map(t => li(t.win, score(t).replace(", random draw", " 🎲"), beat(t)))),
+    card("Three-way ties or more", "For #1, biggest first", latest.filter(t => t.n > 2).sort((a, b) => b.n - a.n).map(t => {
+      const lost = t.ids.filter(k => k !== t.win).map(k => esc(c.names[k][0])), more = t.n - 1 - Math.min(lost.length, 4);
+      return li(t.win, `${t.n}-way`, `beat ${lost.slice(0, 4).join(", ")}${more ? ` and ${more} more` : ""}<br>${score(t)} · ${day(t.w)}`); })),
+    card("Most ties for #1 won", `${SINGULAR[name]}s that won the vote more than once`, repeats(count(t => [t.win])).map(([k, n]) => li(k, times(n), beat(latest.find(t => t.win === k))))),
+    card("Most ties for #1 lost", "Lost the vote more than once", repeats(count(losers)).map(([k, n]) => li(k, times(n), lostTo(k)))),
+    card("So close", `Tied for #1 and lost, and still never had a #1`, count(losers).filter(([k]) => !everOne.has(k))
+      .map(([k, n]) => li(k, times(n), lostTo(k)))),
+    card("Lucky draws 🎲", "Latest #1s decided by the random draw", [...drawn].reverse().map(t => li(t.win, !t.s[0] ? `1 in ${t.n}` : score(t).replace(", random draw", ""), beat(t)))),
+    card("Biggest landslides", "The most one-sided votes for #1", wide.map(t => li(t.win, score(t), beat(t)))),
+    card("Biggest ties", "Most with the same plays, fighting for one position", T.big.map(([n, w, pos, id]) => li(id, `${n}-way`, `won #${pos} · ${day(w)}`))),
+    card("Most powerful factions", "How often a faction's pick got the #1", power.map(x => still(x.f, pct(x.won, x.n), `${x.won} of the ${x.n} times it had a clear pick`))),
+    card("Allies and enemies", "How often two factions pick the same #1", pairs.map(x => still(x.l, pct(x.same, x.n), `agreed ${x.same} of ${x.n} times`))),
   ];
   if (name === "songs" || name === "albums") {
-    const art = rows => rows.slice(0, N).map(([a, n]) => `<li data-artist="${esc(a)}"><span class="v">${times(n)}</span>${esc(a)}</li>`).join("");
+    const art = rows => repeats(rows).map(([a, n]) => `<li data-artist="${esc(a)}"><span class="v">${times(n)}</span>${esc(a)}</li>`);
     cards.push(card("Artists who won the most ties for #1", `With any of their ${what}s`, art(count(t => [by(t.win)]))),
       card("Artists who lost the most ties for #1", "Losing to yourself counts too", art(count(t => [...new Set(losers(t).map(by))]))));
   }
@@ -428,6 +435,9 @@ function renderTies() {
       ${stat(T.votes.toLocaleString(), "votes for any position")}${stat(T.votes ? pct(T.drawn, T.votes) : "–", "of those drawn at random")}</div>
     <div class="cards">${cards.join("")}</div>`;
   wireRecords(name);
+  document.querySelectorAll(".card .morebtn").forEach(b => b.onclick = () => {
+    const rest = b.previousElementSibling; rest.hidden = !rest.hidden;
+    b.textContent = rest.hidden ? `Show all ${b.dataset.all}` : "Show fewer"; });
 }
 
 function renderRecords() {
