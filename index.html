@@ -921,6 +921,7 @@ async function refreshLive() {
     }
     DATA.midweek = L;
     if (document.querySelector('[data-tab="mid"].on')) renderMid();
+    if (document.querySelector('[data-tab="year"].on') && earlyYear()?.[0] === recall("year")) renderYear();
   } catch {}   // offline: the numbers in the page still work
 }
 setInterval(() => { if (!document.hidden) refreshLive(); }, 5 * 60000);
@@ -970,11 +971,26 @@ function renderMid() {
 }
 
 // ---------------------------------------------------------------- year end
+// Until a new year's first weekly chart is out, show that year from the live tally, as if the week ended now.
+function earlyYear() {
+  const M = DATA.midweek, y = M && addDays(M.week, 6).slice(0, 4);
+  if (!y || DATA.yearEnd[y]) return null;
+  const Y = { early: true, charts: {}, awards: [] };
+  for (const name of ["songs", "albums", "artists", "credits"])
+    Y.charts[name] = (M.charts[name] || []).filter(x => x.now > 0).sort((a, b) => a.nowPos - b.nowPos)
+      .map((x, i) => [x.id, chart(name).size - i, x.now, i + 1, 1, +(i === 0), [x.name, x.by]]);
+  for (const [name, label, icon] of [["artists", "Artist of the Year", "🏆"], ["albums", "Album of the Year", "🏆"],
+      ["songs", "Song of the Year", "🏆"], ["credits", "Artist of the Year (all credits)", "🤝"]])
+    if (Y.charts[name].length) Y.awards.push({ title: label, icon, items: Y.charts[name].slice(0, 5)
+      .map(r => [...r[6], `${r[1]} pts · ${Math.round(r[2])} play${Math.round(r[2]) === 1 ? "" : "s"}`]) });
+  return Y.charts.songs.length ? [y, Y] : null;
+}
 function renderYear() {
-  const years = Object.keys(DATA.yearEnd).sort().reverse();
+  const early = earlyYear(), official = Object.keys(DATA.yearEnd).sort().reverse();
+  const years = early ? [early[0], ...official] : official;
   let y = recall("year");
-  if (!years.includes(y)) y = years[0];
-  const Y = DATA.yearEnd[y], thisYear = String(new Date().getFullYear());
+  if (!years.includes(y)) y = official[0];   // opens on the last finished year until the new one has a real chart
+  const Y = early && y === early[0] ? early[1] : DATA.yearEnd[y], thisYear = String(new Date().getFullYear());
   const awards = Y.awards.map(a => {
     const [w, ...noms] = a.items;
     return `<div class="award"><div class="cat">${a.icon} ${esc(a.title)}</div>
@@ -984,13 +1000,13 @@ function renderYear() {
     </div>`;
   }).join("");
   const table = name => {
-    const c = chart(name), rows = Y.charts[name].map(([id, pts, plays, pk, wks, at1], i) => {
-      const [t, by] = c.names[id];
-      return `<tr class="${i === 0 ? "top1" : ""}" data-id="${id}"><td class="pos">${i + 1}</td>
+    const c = chart(name), rows = Y.charts[name].map(([id, pts, plays, pk, wks, at1, who], i) => {
+      const [t, by] = who || c.names[id];
+      return `<tr class="${i === 0 ? "top1" : ""}" ${id == null ? "" : `data-id="${id}"`}><td class="pos">${i + 1}</td>
         <td>${nameCell(t, by)}</td><td class="num plays">${pts.toLocaleString()}</td><td class="num">${Math.round(plays).toLocaleString()}</td>
-        <td class="num">${pk}${at1 ? `<div class="by">${at1}× #1</div>` : ""}</td><td class="num hide-sm">${wks}</td></tr>`;
+        <td class="num">${pk}${at1 && !Y.early ? `<div class="by">${at1}× #1</div>` : ""}</td><td class="num hide-sm">${wks}</td></tr>`;
     }).join("");
-    return `<h3>Top ${DATA.yearEndSize[name]} ${LABEL[name]} of ${y}</h3>
+    return `<h3>Top ${Y.early ? Y.charts[name].length : DATA.yearEndSize[name]} ${LABEL[name]} of ${y}</h3>
       <table data-chart="${name}"><thead><tr><th>#</th><th>${SINGULAR[name]}</th><th style="text-align:center">Points</th>
       <th style="text-align:center">Plays</th><th style="text-align:center">Peak</th><th class="hide-sm" style="text-align:center">Wks</th></tr></thead>
       <tbody>${rows}</tbody></table>`;
@@ -998,11 +1014,11 @@ function renderYear() {
   document.getElementById("main").innerHTML = `<div class="ye">
     <div class="yhead"><h2>${y} Year End${y === thisYear ? "<small>so far</small>" : ""}</h2>
       <select id="ysel" aria-label="Year">${years.map(v => `<option ${v === y ? "selected" : ""}>${v}</option>`).join("")}</select></div>
-    <p class="lead by" style="margin:-6px 0 14px">Ranked by chart points: every week on the weekly chart earns points (#1 = most), added up across the year.</p>
+    <p class="lead by" style="margin:-6px 0 14px">Ranked by chart points: every week on the weekly chart earns points (#1 = most), added up across the year.${Y.early ? ` <b>This is an early look</b> at how ${y} would start if this week ended now. It moves with the live tally, and the first real points land when the chart comes out after ${fmtDate(addDays(DATA.midweek.week, 6))}.` : ""}</p>
     <div class="awards">${awards}</div>
     ${table("songs")}${table("albums")}${table("artists")}${table("credits")}</div>`;
   document.getElementById("ysel").onchange = e => { store("year", e.target.value); renderYear(); };
-  document.querySelectorAll(".ye table").forEach(t => t.querySelectorAll("tbody tr").forEach(tr =>
+  document.querySelectorAll(".ye table").forEach(t => t.querySelectorAll("tbody tr[data-id]").forEach(tr =>
     tr.onclick = () => showRun(t.dataset.chart, +tr.dataset.id)));
 }
 
